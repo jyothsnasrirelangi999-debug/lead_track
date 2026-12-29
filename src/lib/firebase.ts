@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -10,6 +16,32 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function isStandalonePWA(): boolean {
+  if (typeof window === 'undefined') return false;
+  const displayStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    window.matchMedia?.('(display-mode: minimal-ui)').matches;
+  const iosStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return Boolean(displayStandalone || iosStandalone);
+}
+
+let persistencePromise: Promise<void> | null = null;
+export function ensureAuthPersistence(): Promise<void> {
+  if (!persistencePromise) {
+    persistencePromise = setPersistence(auth, indexedDBLocalPersistence)
+      .catch(() => setPersistence(auth, browserLocalPersistence))
+      .catch((err) => {
+        console.warn('Unable to enforce persistent auth storage:', err);
+      });
+  }
+  return persistencePromise;
+}
+
+if (typeof window !== 'undefined') {
+  void ensureAuthPersistence();
+}
 
 export enum OperationType {
   CREATE = 'create',

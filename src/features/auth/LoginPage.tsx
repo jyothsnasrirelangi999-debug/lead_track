@@ -1,11 +1,24 @@
 import React, { useState } from 'react';
-import { AlertCircle, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Check, Copy, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { isStandalonePWA } from '../../lib/firebase.ts';
 import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
 
 export const LoginPage: React.FC = () => {
   const { loginWithGoogle, authError, deactivatedReason } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const isStandalone = isStandalonePWA();
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // Clipboard API unavailable in restricted context
+    }
+  };
 
   const handleLogin = async () => {
     setSubmitting(true);
@@ -117,6 +130,32 @@ export const LoginPage: React.FC = () => {
             </svg>
             {submitting ? 'Signing in...' : 'Continue with Google'}
           </button>
+
+          {isStandalone && authError && !deactivatedReason && (
+            <div className="mt-4 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3.5 py-3 text-xs text-slate-300 space-y-2">
+              <p className="leading-relaxed">
+                Running in installed app mode. If sign-in stays blocked, close and reopen the app
+                to load the latest update, or open LeadTrack in your main browser to sign in.
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyUrl}
+                className="inline-flex items-center gap-1.5 font-medium text-blue-400 hover:text-blue-300 transition-colors"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    App link copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy app link for browser
+                  </>
+                )}
+              </button>
+            </div>
+          )}
 
           <div className="mt-7 pt-6 border-t border-slate-800 flex items-start gap-2.5 text-xs text-slate-400">
             <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />

@@ -1,15 +1,46 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import {
   auth,
   db,
+  ensureAuthPersistence,
   googleProvider,
+  isStandalonePWA,
   testFirestoreConnection,
 } from '../lib/firebase.ts';
 import { clearSensitiveOfflineData, getPendingOfflineLeads } from '../lib/offlineQueue.ts';
 import { ensureUserProfile } from '../services/leadTrackService.ts';
 import type { EffectiveScope, Profile, UserRole } from '../types/index.ts';
+
+function formatAuthErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Sign-in is not authorized for ${host}. Add this domain under Firebase Authentication Authorized domains.`;
+    case 'auth/network-request-failed':
+      return 'Unable to reach Google Sign-In. Check your internet connection and try again.';
+    case 'auth/popup-blocked':
+      return 'Sign-in pop-up was blocked in this app window. Allow pop-ups or open LeadTrack in your main browser and sign in there.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'This installed app window cannot complete Google Sign-In directly. Open LeadTrack in your main browser and sign in there.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser storage is restricted in this window. Enable cookies/storage or open LeadTrack in your main browser.';
+    case 'auth/missing-initial-state':
+      return 'Sign-in session was reset during redirect. Try again, or open LeadTrack in your main browser.';
+    default:
+      // Generic login error message (TC02)
+      return 'Invalid sign-in attempt. Please verify your account credentials and try again.';
+  }
+}
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -36,6 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [deactivatedReason, setDeactivatedReason] = useState('');
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [previewScope, setPreviewScopeState] = useState<EffectiveScope | null>(null);
+  const redirectErrorRef = useRef('');
 
   const refreshPendingCount = useCallback(async () => {
     const items = await getPendingOfflineLeads();
@@ -48,7 +80,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [refreshPendingCount]);
 
   useEffect(() => {
+    let cancelled = false;
     let profileUnsub: (() => void) | null = null;
+
+    // Resolve any pending signInWithRedirect response before clearing errors
+    void ensureAuthPersistence()
+      .then(() => getRedirectResult(auth))
+      .catch((err) => {
+        if (cancelled) return;
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          return;
+        }
+        console.error('Google redirect sign-in error:', code, err);
+        const msg = formatAuthErrorMessage(err);
+        redirectErrorRef.current = msg;
+        setAuthError(msg);
+      });
 
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (profileUnsub) {
@@ -57,15 +105,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       setFirebaseUser(user);
-      setAuthError('');
       setDeactivatedReason('');
       setPreviewScopeState(null);
 
       if (!user) {
         setProfile(null);
+        if (!redirectErrorRef.current) {
+          setAuthError('');
+        }
         setAuthReady(true);
         return;
       }
+
+      redirectErrorRef.current = '';
+      setAuthError('');
 
       try {
         const ensured = await ensureUserProfile(user);
@@ -104,7 +157,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Silently ignore listener close during logout
           }
         );
-      } catch {
+      } catch (err) {
+        console.error('Profile verification failed:', err);
         setProfile(null);
         setAuthError('Unable to verify account permissions. Please try again.');
         setAuthReady(true);
@@ -112,14 +166,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
+      cancelled = true;
       unsub();
       if (profileUnsub) profileUnsub();
     };
   }, []);
 
   const loginWithGoogle = useCallback(async () => {
+    redirectErrorRef.current = '';
     setAuthError('');
     setDeactivatedReason('');
+    await ensureAuthPersistence();
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -127,8 +184,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       }
-      // Generic login error message (TC02)
-      setAuthError('Invalid sign-in attempt. Please verify your account credentials and try again.');
+      console.error('Google popup sign-in error:', code, err);
+
+      const standalone = isStandalonePWA();
+      const shouldFallbackToRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported' ||
+        (standalone && code === 'auth/internal-error');
+
+      if (shouldFallbackToRedirect) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          console.error('Google redirect fallback error:', redirectErr);
+          const msg = formatAuthErrorMessage(redirectErr);
+          redirectErrorRef.current = msg;
+          setAuthError(msg);
+          return;
+        }
+      }
+
+      const msg = formatAuthErrorMessage(err);
+      redirectErrorRef.current = msg;
+      setAuthError(msg);
     }
   }, []);
 

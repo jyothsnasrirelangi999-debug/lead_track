@@ -7,8 +7,9 @@ import './index.css';
 if (typeof window !== 'undefined') {
   registerSW({
     immediate: true,
-    onRegisteredSW() {
-      // Service worker active for standalone install and shell caching
+    onRegisteredSW(_swUrl, registration) {
+      // Trigger an update check so installed PWAs promptly pick up fixes
+      registration?.update().catch(() => {});
     },
   });
 }

@@ -18,8 +18,8 @@ export default defineConfig(() => {
           name: 'LeadTrack CRM',
           short_name: 'LeadTrack',
           description: 'Lead management and performance tracking platform for insurance agents and Development Officers.',
-          theme_color: '#0F172A',
-          background_color: '#0F172A',
+          theme_color: '#070B14',
+          background_color: '#070B14',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
@@ -48,9 +48,22 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//, /^\/\.well-known\//],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/__/') ||
+                url.hostname.endsWith('firebaseapp.com') ||
+                url.hostname === 'accounts.google.com' ||
+                url.hostname === 'identitytoolkit.googleapis.com' ||
+                url.hostname === 'securetoken.googleapis.com' ||
+                url.hostname === 'apis.google.com',
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
