@@ -1,0 +1,6 @@
+{
+  "name": "LeadTrack",
+  "description": "Lead management and performance tracking platform for insurance agents and Development Officers with role-based dashboards, targets, follow-ups, meeting workflows, and offline-capable PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

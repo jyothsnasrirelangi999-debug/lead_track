@@ -1,0 +1,769 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(id) {
+      return id is string && id.size() >= 5 && id.size() <= 160 && id.matches('^[a-zA-Z0-9._%\\-+@]+$');
+    }
+
+    function isValidMobile(m) {
+      return m is string && m.size() == 10 && m.matches('^[0-9]{10}$');
+    }
+
+    function isValidMonthKey(k) {
+      return k is string && k.size() == 7 && k.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptId(data, key) {
+      return !(key in data) || (data[key] is string && (data[key] == '' || isValidId(data[key])));
+    }
+
+    function isVerifiedAuth() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedAuth() && request.auth.token.email == 'jyothsnasrirelangi999@gmail.com';
+    }
+
+    function profilePath() {
+      return /databases/$(database)/documents/profiles/$(request.auth.uid);
+    }
+
+    function hasProfile() {
+      return isVerifiedAuth() && exists(profilePath());
+    }
+
+    function myProfile() {
+      return get(profilePath()).data;
+    }
+
+    function isMasterAdmin() {
+      return isBootstrappedAdmin() || (
+        hasProfile() &&
+        myProfile().role == 'master_admin' &&
+        myProfile().isActive == true
+      );
+    }
+
+    function isActiveDO() {
+      return hasProfile() &&
+        myProfile().role == 'do' &&
+        myProfile().isActive == true &&
+        myProfile().doId is string &&
+        isValidId(myProfile().doId);
+    }
+
+    function isActiveAgent() {
+      return hasProfile() &&
+        myProfile().role == 'agent' &&
+        myProfile().isActive == true &&
+        myProfile().doId is string &&
+        isValidId(myProfile().doId) &&
+        myProfile().agentId is string &&
+        isValidId(myProfile().agentId);
+    }
+
+    function isActiveMember() {
+      return isMasterAdmin() || isActiveDO() || isActiveAgent();
+    }
+
+    function isDOOf(doId) {
+      return isActiveDO() && myProfile().doId == doId;
+    }
+
+    function isAgentOf(doId, agentId) {
+      return isActiveAgent() && myProfile().doId == doId && myProfile().agentId == agentId;
+    }
+
+    function isTeamManagerOf(doId) {
+      return isMasterAdmin() || isDOOf(doId);
+    }
+
+    function canAccessLeadData(doId, agentId) {
+      return isMasterAdmin() || isDOOf(doId) || isAgentOf(doId, agentId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (called on BOTH create and update)
+    // -------------------------------------------------------------------------
+    function isValidProfile(d) {
+      return d.keys().hasAll(['uid', 'email', 'fullName', 'role', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'doId', 'agentId', 'mobile', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        d.email is string && d.email.size() >= 5 && d.email.size() <= 160 &&
+        d.fullName is string && d.fullName.size() >= 2 && d.fullName.size() <= 120 &&
+        d.role in ['master_admin', 'do', 'agent'] &&
+        isOptId(d, 'doId') &&
+        isOptId(d, 'agentId') &&
+        isOptStr(d, 'mobile', 20) &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidRoleInvite(d) {
+      return d.keys().hasAll(['email', 'fullName', 'role', 'isActive', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['email', 'fullName', 'role', 'doId', 'agentId', 'isActive', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.email is string && d.email.size() >= 5 && d.email.size() <= 160 &&
+        d.fullName is string && d.fullName.size() >= 2 && d.fullName.size() <= 120 &&
+        d.role in ['master_admin', 'do', 'agent'] &&
+        isOptId(d, 'doId') &&
+        isOptId(d, 'agentId') &&
+        d.isActive is bool &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidDO(d) {
+      return d.keys().hasAll(['id', 'name', 'code', 'email', 'mobile', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'name', 'code', 'email', 'zone', 'mobile', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 120 &&
+        d.code is string && d.code.size() >= 2 && d.code.size() <= 32 &&
+        d.email is string && d.email.size() >= 5 && d.email.size() <= 160 &&
+        isOptStr(d, 'zone', 80) &&
+        isValidMobile(d.mobile) &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAgent(d) {
+      return d.keys().hasAll(['id', 'name', 'code', 'email', 'doId', 'mobile', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'name', 'code', 'email', 'doId', 'doName', 'mobile', 'area', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 120 &&
+        d.code is string && d.code.size() >= 2 && d.code.size() <= 32 &&
+        d.email is string && d.email.size() >= 5 && d.email.size() <= 160 &&
+        isValidId(d.doId) &&
+        isOptStr(d, 'doName', 120) &&
+        isValidMobile(d.mobile) &&
+        isOptStr(d, 'area', 100) &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidLead(d) {
+      return d.keys().hasAll([
+          'id', 'customerName', 'mobile', 'area', 'sourceId', 'productId',
+          'expectedPremium', 'actualPremium', 'stageId', 'stageName', 'stageCategory',
+          'assignedAgentId', 'doId', 'createdByUid', 'istMonthKey',
+          'createdAt', 'updatedAt', 'lastActivityAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'customerName', 'mobile', 'area', 'occupation',
+          'sourceId', 'sourceName', 'productId', 'productName',
+          'expectedPremium', 'actualPremium', 'stageId', 'stageName', 'stageCategory',
+          'notes', 'nextFollowUpDate', 'assignedAgentId', 'assignedAgentName',
+          'doId', 'doName', 'createdByUid', 'idempotencyKey', 'istMonthKey',
+          'issuedAt', 'issuedMonthKey', 'createdAt', 'updatedAt', 'lastActivityAt'
+        ]) &&
+        isValidId(d.id) &&
+        d.customerName is string && d.customerName.size() >= 2 && d.customerName.size() <= 120 &&
+        isValidMobile(d.mobile) &&
+        d.area is string && d.area.size() >= 2 && d.area.size() <= 100 &&
+        isOptStr(d, 'occupation', 100) &&
+        isValidId(d.sourceId) &&
+        isOptStr(d, 'sourceName', 80) &&
+        isValidId(d.productId) &&
+        isOptStr(d, 'productName', 120) &&
+        d.expectedPremium is number && d.expectedPremium >= 0 && d.expectedPremium <= 100000000 &&
+        d.actualPremium is number && d.actualPremium >= 0 && d.actualPremium <= 100000000 &&
+        isValidId(d.stageId) &&
+        d.stageName is string && d.stageName.size() >= 1 && d.stageName.size() <= 64 &&
+        d.stageCategory in ['open', 'won', 'lost'] &&
+        isOptStr(d, 'notes', 2000) &&
+        isOptStr(d, 'nextFollowUpDate', 20) &&
+        isValidId(d.assignedAgentId) &&
+        isOptStr(d, 'assignedAgentName', 120) &&
+        isValidId(d.doId) &&
+        isOptStr(d, 'doName', 120) &&
+        isValidId(d.createdByUid) &&
+        isOptStr(d, 'idempotencyKey', 128) &&
+        isValidMonthKey(d.istMonthKey) &&
+        isOptStr(d, 'issuedAt', 40) &&
+        isOptStr(d, 'issuedMonthKey', 7) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp &&
+        d.lastActivityAt is timestamp;
+    }
+
+    function isValidTeamMobile(d) {
+      return d.keys().hasAll(['doId', 'mobile', 'leadId', 'createdAt']) &&
+        d.keys().hasOnly(['doId', 'mobile', 'leadId', 'createdAt']) &&
+        isValidId(d.doId) &&
+        isValidMobile(d.mobile) &&
+        isValidId(d.leadId) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidStageHistory(d) {
+      return d.keys().hasAll(['id', 'leadId', 'doId', 'assignedAgentId', 'toStageId', 'toStageName', 'changedByUid', 'changedByName', 'istMonthKey', 'createdAt']) &&
+        d.keys().hasOnly(['id', 'leadId', 'doId', 'assignedAgentId', 'fromStageId', 'fromStageName', 'toStageId', 'toStageName', 'changedByUid', 'changedByName', 'note', 'istMonthKey', 'createdAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.leadId) &&
+        isValidId(d.doId) &&
+        isValidId(d.assignedAgentId) &&
+        isOptId(d, 'fromStageId') &&
+        isOptStr(d, 'fromStageName', 64) &&
+        isValidId(d.toStageId) &&
+        d.toStageName is string && d.toStageName.size() >= 1 && d.toStageName.size() <= 64 &&
+        isValidId(d.changedByUid) &&
+        d.changedByName is string && d.changedByName.size() >= 1 && d.changedByName.size() <= 120 &&
+        isOptStr(d, 'note', 500) &&
+        isValidMonthKey(d.istMonthKey) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidLeadNote(d) {
+      return d.keys().hasAll(['id', 'leadId', 'doId', 'assignedAgentId', 'authorUid', 'authorName', 'content', 'createdAt']) &&
+        d.keys().hasOnly(['id', 'leadId', 'doId', 'assignedAgentId', 'authorUid', 'authorName', 'content', 'createdAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.leadId) &&
+        isValidId(d.doId) &&
+        isValidId(d.assignedAgentId) &&
+        isValidId(d.authorUid) &&
+        d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 120 &&
+        d.content is string && d.content.size() >= 1 && d.content.size() <= 2000 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidVisit(d) {
+      return d.keys().hasAll(['id', 'leadId', 'doId', 'agentId', 'visitDate', 'summary', 'istMonthKey', 'createdByUid', 'createdAt']) &&
+        d.keys().hasOnly(['id', 'leadId', 'leadName', 'doId', 'agentId', 'agentName', 'visitDate', 'location', 'summary', 'outcome', 'istMonthKey', 'createdByUid', 'createdAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.leadId) &&
+        isOptStr(d, 'leadName', 120) &&
+        isValidId(d.doId) &&
+        isValidId(d.agentId) &&
+        isOptStr(d, 'agentName', 120) &&
+        d.visitDate is string && d.visitDate.size() >= 10 && d.visitDate.size() <= 20 &&
+        isOptStr(d, 'location', 160) &&
+        d.summary is string && d.summary.size() >= 2 && d.summary.size() <= 1000 &&
+        isOptStr(d, 'outcome', 500) &&
+        isValidMonthKey(d.istMonthKey) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidFollowUp(d) {
+      return d.keys().hasAll(['id', 'leadId', 'doId', 'agentId', 'scheduledDate', 'purpose', 'status', 'istMonthKey', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'leadId', 'leadName', 'doId', 'agentId', 'agentName', 'scheduledDate', 'scheduledTime', 'purpose', 'status', 'outcome', 'istMonthKey', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.leadId) &&
+        isOptStr(d, 'leadName', 120) &&
+        isValidId(d.doId) &&
+        isValidId(d.agentId) &&
+        isOptStr(d, 'agentName', 120) &&
+        d.scheduledDate is string && d.scheduledDate.size() >= 10 && d.scheduledDate.size() <= 20 &&
+        isOptStr(d, 'scheduledTime', 10) &&
+        d.purpose is string && d.purpose.size() >= 2 && d.purpose.size() <= 500 &&
+        d.status in ['pending', 'completed', 'cancelled'] &&
+        isOptStr(d, 'outcome', 500) &&
+        isValidMonthKey(d.istMonthKey) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidMeeting(d) {
+      return d.keys().hasAll(['id', 'agentId', 'doId', 'recipientRole', 'recipientId', 'meetingDate', 'meetingTime', 'purpose', 'status', 'istMonthKey', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'agentId', 'agentName', 'doId', 'recipientRole', 'recipientId', 'leadId', 'leadName', 'meetingDate', 'meetingTime', 'rescheduledDate', 'rescheduledTime', 'purpose', 'status', 'declineReason', 'outcome', 'istMonthKey', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.agentId) &&
+        isOptStr(d, 'agentName', 120) &&
+        isValidId(d.doId) &&
+        d.recipientRole in ['do', 'master_admin'] &&
+        isValidId(d.recipientId) &&
+        isOptId(d, 'leadId') &&
+        isOptStr(d, 'leadName', 120) &&
+        d.meetingDate is string && d.meetingDate.size() >= 10 && d.meetingDate.size() <= 20 &&
+        d.meetingTime is string && d.meetingTime.size() >= 4 && d.meetingTime.size() <= 10 &&
+        isOptStr(d, 'rescheduledDate', 20) &&
+        isOptStr(d, 'rescheduledTime', 10) &&
+        d.purpose is string && d.purpose.size() >= 3 && d.purpose.size() <= 600 &&
+        d.status in ['pending', 'accepted', 'rescheduled', 'declined', 'completed'] &&
+        isOptStr(d, 'declineReason', 500) &&
+        isOptStr(d, 'outcome', 1000) &&
+        isValidMonthKey(d.istMonthKey) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidTarget(d) {
+      return d.keys().hasAll(['id', 'agentId', 'doId', 'monthKey', 'leadsTarget', 'meetingsTarget', 'policiesTarget', 'premiumTarget', 'setByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'agentId', 'agentName', 'doId', 'monthKey', 'leadsTarget', 'meetingsTarget', 'policiesTarget', 'premiumTarget', 'setByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.agentId) &&
+        isOptStr(d, 'agentName', 120) &&
+        isValidId(d.doId) &&
+        isValidMonthKey(d.monthKey) &&
+        d.leadsTarget is number && d.leadsTarget >= 0 && d.leadsTarget <= 10000 &&
+        d.meetingsTarget is number && d.meetingsTarget >= 0 && d.meetingsTarget <= 10000 &&
+        d.policiesTarget is number && d.policiesTarget >= 0 && d.policiesTarget <= 10000 &&
+        d.premiumTarget is number && d.premiumTarget >= 0 && d.premiumTarget <= 1000000000 &&
+        isValidId(d.setByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['id', 'name', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'name', 'category', 'description', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 120 &&
+        isOptStr(d, 'category', 60) &&
+        isOptStr(d, 'description', 400) &&
+        d.sortOrder is number && d.sortOrder >= 0 && d.sortOrder <= 1000 &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidLeadSource(d) {
+      return d.keys().hasAll(['id', 'name', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'name', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+        d.sortOrder is number && d.sortOrder >= 0 && d.sortOrder <= 1000 &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidLeadStage(d) {
+      return d.keys().hasAll(['id', 'name', 'category', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'name', 'category', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 64 &&
+        d.category in ['open', 'won', 'lost'] &&
+        d.sortOrder is number && d.sortOrder >= 0 && d.sortOrder <= 1000 &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+        d.keys().hasOnly(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'doId', 'summary', 'createdAt']) &&
+        isValidId(d.id) &&
+        isValidId(d.actorUid) &&
+        d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120 &&
+        d.actorRole in ['master_admin', 'do', 'agent'] &&
+        d.action is string && d.action.size() >= 2 && d.action.size() <= 64 &&
+        d.entityType is string && d.entityType.size() >= 2 && d.entityType.size() <= 64 &&
+        isValidId(d.entityId) &&
+        isOptId(d, 'doId') &&
+        d.summary is string && d.summary.size() >= 2 && d.summary.size() <= 500 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidAppMeta(d) {
+      return d.keys().hasAll(['id', 'seeded', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'seeded', 'seededBy', 'schemaVersion', 'updatedAt']) &&
+        isValidId(d.id) &&
+        d.seeded is bool &&
+        isOptStr(d, 'seededBy', 128) &&
+        (!('schemaVersion' in d) || d.schemaVersion is number) &&
+        d.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Startup connectivity check doc (contains no sensitive data)
+    match /test/connection {
+      allow get: if isVerifiedAuth();
+    }
+
+    // App metadata (one-time seed marker)
+    match /app_meta/{metaId} {
+      allow get: if isVerifiedAuth() && isValidId(metaId);
+      allow create, update: if isMasterAdmin() && isValidId(metaId) && isValidAppMeta(incoming()) && incoming().updatedAt == request.time;
+    }
+
+    // Profiles (PII isolated to owner or Master Admin; DO can view own team profiles)
+    match /profiles/{uid} {
+      allow get: if isVerifiedAuth() && isValidId(uid) && (
+        request.auth.uid == uid ||
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId)
+      );
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(uid) && isValidProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isBootstrappedAdmin() && incoming().uid == request.auth.uid && incoming().role == 'master_admin' && incoming().isActive == true) ||
+          (
+            request.auth.uid == uid &&
+            exists(/databases/$(database)/documents/role_invites/$(request.auth.token.email)) &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.role &&
+            incoming().isActive == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.isActive &&
+            (!('doId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data) || incoming().doId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.doId) &&
+            (!('agentId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data) || incoming().agentId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.agentId)
+          ) ||
+          isMasterAdmin()
+        );
+      allow update: if isVerifiedAuth() && isValidId(uid) && isValidProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'doId', 'agentId', 'mobile', 'isActive', 'updatedAt'])) ||
+          (isActiveDO() && existing().role == 'agent' && existing().doId == myProfile().doId && incoming().role == 'agent' && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'fullName', 'mobile', 'updatedAt'])) ||
+          (request.auth.uid == uid && existing().isActive == true && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'updatedAt']))
+        );
+    }
+
+    // Role invites keyed by lowercase email
+    match /role_invites/{emailKey} {
+      allow get: if isVerifiedAuth() && isValidEmailKey(emailKey) && (
+        request.auth.token.email == emailKey ||
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId)
+      );
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId)
+      );
+      allow create: if isVerifiedAuth() && isValidEmailKey(emailKey) && isValidRoleInvite(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isMasterAdmin() ||
+          (isActiveDO() && incoming().role == 'agent' && incoming().doId == myProfile().doId)
+        );
+      allow update: if isVerifiedAuth() && isValidEmailKey(emailKey) && isValidRoleInvite(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'doId', 'agentId', 'isActive', 'updatedAt'])) ||
+          (isActiveDO() && existing().role == 'agent' && existing().doId == myProfile().doId && incoming().role == 'agent' && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'isActive', 'updatedAt']))
+        );
+    }
+
+    // Development Officers
+    match /development_officers/{doId} {
+      allow get: if isVerifiedAuth() && isValidId(doId) && (isMasterAdmin() || isDOOf(doId) || (isActiveAgent() && myProfile().doId == doId));
+      allow list: if isVerifiedAuth() && (isMasterAdmin() || (isActiveDO() && existing().id == myProfile().doId) || (isActiveAgent() && existing().id == myProfile().doId));
+      allow create: if isMasterAdmin() && isValidId(doId) && isValidDO(incoming()) && incoming().id == doId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() && isValidId(doId) && isValidDO(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'email', 'zone', 'mobile', 'isActive', 'updatedAt']);
+    }
+
+    // Agents
+    match /agents/{agentId} {
+      allow get: if isVerifiedAuth() && isValidId(agentId) && (
+        isMasterAdmin() ||
+        isDOOf(existing().doId) ||
+        isAgentOf(existing().doId, agentId)
+      );
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().id == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(agentId) && isValidAgent(incoming()) &&
+        incoming().id == agentId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isMasterAdmin() || isDOOf(incoming().doId));
+      allow update: if isVerifiedAuth() && isValidId(agentId) && isValidAgent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'email', 'doId', 'doName', 'mobile', 'area', 'isActive', 'updatedAt'])) ||
+          (isDOOf(existing().doId) && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'email', 'mobile', 'area', 'isActive', 'updatedAt']))
+        );
+    }
+
+    // Opaque duplicate mobile guard per DO team (no customer PII stored here)
+    match /team_mobiles/{lockId} {
+      allow get: if isActiveMember() && isValidId(lockId) && (
+        isMasterAdmin() ||
+        lockId.matches('^' + myProfile().doId + '_[0-9]{10}$')
+      );
+      allow create: if isActiveMember() && isValidId(lockId) && isValidTeamMobile(incoming()) &&
+        lockId == incoming().doId + '_' + incoming().mobile &&
+        incoming().createdAt == request.time &&
+        (isMasterAdmin() || isDOOf(incoming().doId) || (isActiveAgent() && myProfile().doId == incoming().doId));
+      allow delete: if isMasterAdmin() && isValidId(lockId);
+    }
+
+    // Leads (strictly isolated by DO team & Agent ownership)
+    match /leads/{leadId} {
+      allow get: if isVerifiedAuth() && isValidId(leadId) && canAccessLeadData(existing().doId, existing().assignedAgentId);
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().assignedAgentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(leadId) && isValidLead(incoming()) &&
+        incoming().id == leadId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastActivityAt <= request.time &&
+        !exists(/databases/$(database)/documents/team_mobiles/$(incoming().doId + '_' + incoming().mobile)) &&
+        existsAfter(/databases/$(database)/documents/team_mobiles/$(incoming().doId + '_' + incoming().mobile)) &&
+        (
+          isMasterAdmin() ||
+          isDOOf(incoming().doId) ||
+          isAgentOf(incoming().doId, incoming().assignedAgentId)
+        );
+      allow update: if isVerifiedAuth() && isValidId(leadId) && isValidLead(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().lastActivityAt <= request.time &&
+        (
+          // Master Admin: full update including cross-team reassignment
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName', 'mobile', 'area', 'occupation', 'sourceId', 'sourceName',
+            'productId', 'productName', 'expectedPremium', 'actualPremium',
+            'stageId', 'stageName', 'stageCategory', 'notes', 'nextFollowUpDate',
+            'assignedAgentId', 'assignedAgentName', 'doId', 'doName',
+            'issuedAt', 'issuedMonthKey', 'updatedAt', 'lastActivityAt'
+          ])) ||
+          // DO: manage team leads and reassign strictly inside own DO team
+          (isDOOf(existing().doId) && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName', 'area', 'occupation', 'sourceId', 'sourceName',
+            'productId', 'productName', 'expectedPremium', 'actualPremium',
+            'stageId', 'stageName', 'stageCategory', 'notes', 'nextFollowUpDate',
+            'assignedAgentId', 'assignedAgentName',
+            'issuedAt', 'issuedMonthKey', 'updatedAt', 'lastActivityAt'
+          ])) ||
+          // Agent: update own lead fields and stage progression (cannot reassign!)
+          (isAgentOf(existing().doId, existing().assignedAgentId) &&
+            incoming().doId == existing().doId &&
+            incoming().assignedAgentId == existing().assignedAgentId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'area', 'occupation', 'sourceId', 'sourceName',
+              'productId', 'productName', 'expectedPremium', 'actualPremium',
+              'stageId', 'stageName', 'stageCategory', 'notes', 'nextFollowUpDate',
+              'issuedAt', 'issuedMonthKey', 'updatedAt', 'lastActivityAt'
+            ]))
+        );
+    }
+
+    // Lead Stage History (append-only)
+    match /lead_stage_history/{historyId} {
+      allow get: if isVerifiedAuth() && isValidId(historyId) && canAccessLeadData(existing().doId, existing().assignedAgentId);
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().assignedAgentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(historyId) && isValidStageHistory(incoming()) &&
+        incoming().id == historyId &&
+        incoming().changedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        canAccessLeadData(incoming().doId, incoming().assignedAgentId);
+    }
+
+    // Lead Notes (strictly scoped; never leaked across agents/DOs)
+    match /lead_notes/{noteId} {
+      allow get: if isVerifiedAuth() && isValidId(noteId) && canAccessLeadData(existing().doId, existing().assignedAgentId);
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().assignedAgentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(noteId) && isValidLeadNote(incoming()) &&
+        incoming().id == noteId &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        canAccessLeadData(incoming().doId, incoming().assignedAgentId);
+    }
+
+    // Agent Visits
+    match /agent_visits/{visitId} {
+      allow get: if isVerifiedAuth() && isValidId(visitId) && canAccessLeadData(existing().doId, existing().agentId);
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().agentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(visitId) && isValidVisit(incoming()) &&
+        incoming().id == visitId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        canAccessLeadData(incoming().doId, incoming().agentId);
+    }
+
+    // Follow-Ups
+    match /follow_ups/{followUpId} {
+      allow get: if isVerifiedAuth() && isValidId(followUpId) && canAccessLeadData(existing().doId, existing().agentId);
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().agentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(followUpId) && isValidFollowUp(incoming()) &&
+        incoming().id == followUpId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canAccessLeadData(incoming().doId, incoming().agentId);
+      allow update: if isVerifiedAuth() && isValidId(followUpId) && isValidFollowUp(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().leadId == existing().leadId &&
+        incoming().doId == existing().doId &&
+        incoming().agentId == existing().agentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        canAccessLeadData(existing().doId, existing().agentId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['scheduledDate', 'scheduledTime', 'purpose', 'status', 'outcome', 'istMonthKey', 'updatedAt']);
+    }
+
+    // Meeting Requests (visible strictly to requesting agent, chosen DO recipient, or Master Admin)
+    match /meeting_requests/{meetingId} {
+      allow get: if isVerifiedAuth() && isValidId(meetingId) && (
+        isMasterAdmin() ||
+        (existing().recipientRole == 'do' && isDOOf(existing().doId)) ||
+        isAgentOf(existing().doId, existing().agentId)
+      );
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().recipientRole == 'do' && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().agentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(meetingId) && isValidMeeting(incoming()) &&
+        incoming().id == meetingId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isMasterAdmin() ||
+          (incoming().status == 'pending' && isAgentOf(incoming().doId, incoming().agentId))
+        );
+      allow update: if isVerifiedAuth() && isValidId(meetingId) && isValidMeeting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().agentId == existing().agentId &&
+        incoming().doId == existing().doId &&
+        incoming().recipientRole == existing().recipientRole &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Terminal lock: declined and completed meetings cannot be mutated except by Master Admin
+          isMasterAdmin() ||
+          (
+            existing().status in ['pending', 'accepted', 'rescheduled'] &&
+            existing().recipientRole == 'do' &&
+            isDOOf(existing().doId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rescheduledDate', 'rescheduledTime', 'declineReason', 'outcome', 'updatedAt'])
+          )
+        );
+    }
+
+    // Monthly Targets
+    match /monthly_targets/{targetId} {
+      allow get: if isVerifiedAuth() && isValidId(targetId) && (
+        isMasterAdmin() ||
+        isDOOf(existing().doId) ||
+        isAgentOf(existing().doId, existing().agentId)
+      );
+      allow list: if isVerifiedAuth() && (
+        isMasterAdmin() ||
+        (isActiveDO() && existing().doId == myProfile().doId) ||
+        (isActiveAgent() && existing().doId == myProfile().doId && existing().agentId == myProfile().agentId)
+      );
+      allow create: if isVerifiedAuth() && isValidId(targetId) && isValidTarget(incoming()) &&
+        incoming().id == targetId &&
+        incoming().setByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTeamManagerOf(incoming().doId);
+      allow update: if isVerifiedAuth() && isValidId(targetId) && isValidTarget(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().agentId == existing().agentId &&
+        incoming().doId == existing().doId &&
+        incoming().monthKey == existing().monthKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTeamManagerOf(existing().doId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['leadsTarget', 'meetingsTarget', 'policiesTarget', 'premiumTarget', 'agentName', 'setByUid', 'updatedAt']);
+    }
+
+    // Catalog tables (readable by active org members; writable strictly by Master Admin)
+    match /products/{productId} {
+      allow get: if isActiveMember() && isValidId(productId);
+      allow list: if isActiveMember();
+      allow create: if isMasterAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'description', 'sortOrder', 'isActive', 'updatedAt']);
+      allow delete: if isMasterAdmin() && isValidId(productId);
+    }
+
+    match /lead_sources/{sourceId} {
+      allow get: if isActiveMember() && isValidId(sourceId);
+      allow list: if isActiveMember();
+      allow create: if isMasterAdmin() && isValidId(sourceId) && isValidLeadSource(incoming()) && incoming().id == sourceId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() && isValidId(sourceId) && isValidLeadSource(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sortOrder', 'isActive', 'updatedAt']);
+      allow delete: if isMasterAdmin() && isValidId(sourceId);
+    }
+
+    match /lead_stages/{stageId} {
+      allow get: if isActiveMember() && isValidId(stageId);
+      allow list: if isActiveMember();
+      allow create: if isMasterAdmin() && isValidId(stageId) && isValidLeadStage(incoming()) && incoming().id == stageId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isMasterAdmin() && isValidId(stageId) && isValidLeadStage(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'sortOrder', 'isActive', 'updatedAt']);
+      allow delete: if isMasterAdmin() && isValidId(stageId);
+    }
+
+    // Audit Logs (immutable append-only; Master Admin reads all, DO reads own team)
+    match /audit_logs/{logId} {
+      allow get: if isVerifiedAuth() && isValidId(logId) && (isMasterAdmin() || (isActiveDO() && existing().doId == myProfile().doId));
+      allow list: if isVerifiedAuth() && (isMasterAdmin() || (isActiveDO() && existing().doId == myProfile().doId));
+      allow create: if isActiveMember() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          (isMasterAdmin() && incoming().actorRole == 'master_admin') ||
+          (isActiveDO() && incoming().actorRole == 'do') ||
+          (isActiveAgent() && incoming().actorRole == 'agent')
+        );
+    }
+  }
+}

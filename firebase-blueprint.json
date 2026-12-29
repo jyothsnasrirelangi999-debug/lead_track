@@ -1,0 +1,346 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "User Profile",
+      "description": "Authenticated user account and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["master_admin", "do", "agent"] },
+        "doId": { "type": "string", "maxLength": 128 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "RoleInvite": {
+      "title": "Role Invite",
+      "description": "Pre-authorized role assignment keyed by lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["master_admin", "do", "agent"] },
+        "doId": { "type": "string", "maxLength": 128 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "fullName", "role", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "DevelopmentOfficer": {
+      "title": "Development Officer",
+      "description": "Independent team leader managing agents and team targets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "email", "mobile", "isActive", "createdAt", "updatedAt"]
+    },
+    "Agent": {
+      "title": "Agent",
+      "description": "Field insurance agent belonging to a Development Officer team.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doName": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "area": { "type": "string", "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "email", "doId", "mobile", "isActive", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Customer Lead",
+      "description": "Customer sales opportunity scoped to an agent and DO team.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "occupation": { "type": "string", "maxLength": 100 },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceName": { "type": "string", "maxLength": 80 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "expectedPremium": { "type": "number" },
+        "actualPremium": { "type": "number" },
+        "stageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stageName": { "type": "string", "maxLength": 64 },
+        "stageCategory": { "type": "string", "enum": ["open", "won", "lost"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 20 },
+        "assignedAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedAgentName": { "type": "string", "maxLength": 120 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "istMonthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "issuedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastActivityAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerName", "mobile", "area", "sourceId", "productId", "expectedPremium", "actualPremium", "stageId", "stageName", "stageCategory", "assignedAgentId", "doId", "createdByUid", "istMonthKey", "createdAt", "updatedAt", "lastActivityAt"]
+    },
+    "TeamMobile": {
+      "title": "Team Mobile Uniqueness Guard",
+      "description": "Opaque lock document preventing duplicate mobile numbers within a DO team without exposing lead details.",
+      "type": "object",
+      "properties": {
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doId", "mobile", "leadId", "createdAt"]
+    },
+    "LeadStageHistory": {
+      "title": "Lead Stage History",
+      "description": "Immutable transition record for every lead stage change.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromStageId": { "type": "string", "maxLength": 128 },
+        "fromStageName": { "type": "string", "maxLength": 64 },
+        "toStageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toStageName": { "type": "string", "maxLength": 64 },
+        "changedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changedByName": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "istMonthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "leadId", "doId", "assignedAgentId", "toStageId", "toStageName", "changedByUid", "changedByName", "istMonthKey", "createdAt"]
+    },
+    "LeadNote": {
+      "title": "Lead Note",
+      "description": "Private interaction note attached to a customer lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "leadId", "doId", "assignedAgentId", "authorUid", "authorName", "content", "createdAt"]
+    },
+    "AgentVisit": {
+      "title": "Agent Visit",
+      "description": "In-person customer visit logged by an agent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadName": { "type": "string", "maxLength": 120 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "visitDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "outcome": { "type": "string", "maxLength": 500 },
+        "istMonthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "leadId", "doId", "agentId", "visitDate", "summary", "istMonthKey", "createdByUid", "createdAt"]
+    },
+    "FollowUp": {
+      "title": "Follow-Up",
+      "description": "Scheduled follow-up task for a customer lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadName": { "type": "string", "maxLength": 120 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "scheduledDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 10 },
+        "purpose": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "completed", "cancelled"] },
+        "outcome": { "type": "string", "maxLength": 500 },
+        "istMonthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "leadId", "doId", "agentId", "scheduledDate", "purpose", "status", "istMonthKey", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MeetingRequest": {
+      "title": "Meeting Request",
+      "description": "Agent request to meet their DO or the Master Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientRole": { "type": "string", "enum": ["do", "master_admin"] },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "leadName": { "type": "string", "maxLength": 120 },
+        "meetingDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "meetingTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "rescheduledDate": { "type": "string", "maxLength": 20 },
+        "rescheduledTime": { "type": "string", "maxLength": 10 },
+        "purpose": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rescheduled", "declined", "completed"] },
+        "declineReason": { "type": "string", "maxLength": 500 },
+        "outcome": { "type": "string", "maxLength": 1000 },
+        "istMonthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agentId", "doId", "recipientRole", "recipientId", "meetingDate", "meetingTime", "purpose", "status", "istMonthKey", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MonthlyTarget": {
+      "title": "Monthly Target",
+      "description": "Monthly performance goals assigned to an agent for an IST month.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "doId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "maxLength": 7 },
+        "leadsTarget": { "type": "number" },
+        "meetingsTarget": { "type": "number" },
+        "policiesTarget": { "type": "number" },
+        "premiumTarget": { "type": "number" },
+        "setByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agentId", "doId", "monthKey", "leadsTarget", "meetingsTarget", "policiesTarget", "premiumTarget", "setByUid", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Insurance Product",
+      "description": "Configurable insurance plan category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 400 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "LeadSource": {
+      "title": "Lead Source",
+      "description": "Configurable lead acquisition channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "LeadStage": {
+      "title": "Lead Stage",
+      "description": "Ordered pipeline stage categorized as open, won, or lost.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["open", "won", "lost"] },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable record of administrative actions and reassignments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["master_admin", "do", "agent"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "doId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "AppMeta": {
+      "title": "Application Metadata",
+      "description": "One-time seed marker and configuration metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "maxLength": 128 },
+        "schemaVersion": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "seeded", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{uid}": { "schema": { "$ref": "#/entities/Profile" }, "description": "User profiles and RBAC state." },
+    "/role_invites/{emailKey}": { "schema": { "$ref": "#/entities/RoleInvite" }, "description": "Pre-authorized email-to-role invites." },
+    "/development_officers/{doId}": { "schema": { "$ref": "#/entities/DevelopmentOfficer" }, "description": "Development Officer records." },
+    "/agents/{agentId}": { "schema": { "$ref": "#/entities/Agent" }, "description": "Agent records scoped by DO team." },
+    "/leads/{leadId}": { "schema": { "$ref": "#/entities/Lead" }, "description": "Customer leads scoped by agent and DO team." },
+    "/team_mobiles/{lockId}": { "schema": { "$ref": "#/entities/TeamMobile" }, "description": "Atomic duplicate mobile lock per DO team." },
+    "/lead_stage_history/{historyId}": { "schema": { "$ref": "#/entities/LeadStageHistory" }, "description": "Immutable lead stage transition log." },
+    "/lead_notes/{noteId}": { "schema": { "$ref": "#/entities/LeadNote" }, "description": "Private customer interaction notes." },
+    "/agent_visits/{visitId}": { "schema": { "$ref": "#/entities/AgentVisit" }, "description": "Agent visit records." },
+    "/follow_ups/{followUpId}": { "schema": { "$ref": "#/entities/FollowUp" }, "description": "Scheduled customer follow-ups." },
+    "/meeting_requests/{meetingId}": { "schema": { "$ref": "#/entities/MeetingRequest" }, "description": "Meeting requests between agents and DO/Master Admin." },
+    "/monthly_targets/{targetId}": { "schema": { "$ref": "#/entities/MonthlyTarget" }, "description": "Monthly agent targets by IST month." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Insurance product catalog." },
+    "/lead_sources/{sourceId}": { "schema": { "$ref": "#/entities/LeadSource" }, "description": "Lead acquisition channels." },
+    "/lead_stages/{stageId}": { "schema": { "$ref": "#/entities/LeadStage" }, "description": "Ordered configurable lead stages." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable administrative audit logs." },
+    "/app_meta/{metaId}": { "schema": { "$ref": "#/entities/AppMeta" }, "description": "One-time seed status sentinel." }
+  }
+}
