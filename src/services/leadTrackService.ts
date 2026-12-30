@@ -291,7 +291,10 @@ export async function fetchWorkspaceData(profile: Profile): Promise<OrgSnapshot>
   };
 }
 
-export async function fetchLeadDetails(leadId: string): Promise<{
+export async function fetchLeadDetails(
+  leadId: string,
+  viewerScope?: { role: UserRole; doId?: string; agentId?: string }
+): Promise<{
   lead: Lead | null;
   history: LeadStageHistory[];
   notes: LeadNote[];
@@ -303,12 +306,30 @@ export async function fetchLeadDetails(leadId: string): Promise<{
     return { lead: null, history: [], notes: [], visits: [], followUps: [] };
   }
   const lead = leadSnap.data() as Lead;
+  const isAgentViewer = viewerScope?.role === 'agent';
+  const agentFilterId = viewerScope?.agentId || lead.assignedAgentId;
+
+  const historyConstraints = isAgentViewer
+    ? [where('leadId', '==', leadId), where('doId', '==', lead.doId), where('assignedAgentId', '==', agentFilterId), limit(100)]
+    : [where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100)];
+
+  const notesConstraints = isAgentViewer
+    ? [where('leadId', '==', leadId), where('doId', '==', lead.doId), where('assignedAgentId', '==', agentFilterId), limit(100)]
+    : [where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100)];
+
+  const visitsConstraints = isAgentViewer
+    ? [where('leadId', '==', leadId), where('doId', '==', lead.doId), where('agentId', '==', agentFilterId), limit(100)]
+    : [where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100)];
+
+  const fuConstraints = isAgentViewer
+    ? [where('leadId', '==', leadId), where('doId', '==', lead.doId), where('agentId', '==', agentFilterId), limit(100)]
+    : [where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100)];
 
   const [histSnap, notesSnap, visitsSnap, fuSnap] = await Promise.all([
-    getDocs(query(collection(db, 'lead_stage_history'), where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100))),
-    getDocs(query(collection(db, 'lead_notes'), where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100))),
-    getDocs(query(collection(db, 'agent_visits'), where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100))),
-    getDocs(query(collection(db, 'follow_ups'), where('leadId', '==', leadId), where('doId', '==', lead.doId), limit(100))),
+    getDocs(query(collection(db, 'lead_stage_history'), ...historyConstraints)),
+    getDocs(query(collection(db, 'lead_notes'), ...notesConstraints)),
+    getDocs(query(collection(db, 'agent_visits'), ...visitsConstraints)),
+    getDocs(query(collection(db, 'follow_ups'), ...fuConstraints)),
   ]);
 
   return {
@@ -744,14 +765,25 @@ export async function updateMeetingRequest(params: {
   declineReason?: string;
   outcome?: string;
 }): Promise<void> {
+  if (params.status === 'declined' && (!params.declineReason || params.declineReason.trim().length < 2)) {
+    throw new Error('A decline reason (at least 2 characters) is required.');
+  }
+  if (params.status === 'completed' && (!params.outcome || params.outcome.trim().length < 2)) {
+    throw new Error('A meeting outcome (at least 2 characters) is required.');
+  }
+  if (params.status === 'rescheduled' && (!params.rescheduledDate || !params.rescheduledTime)) {
+    throw new Error('Both rescheduled date and time are required.');
+  }
+
   try {
     await updateDoc(doc(db, 'meeting_requests', params.meetingId), {
       ...cleanOptional({
         status: params.status,
         rescheduledDate: params.rescheduledDate,
         rescheduledTime: params.rescheduledTime,
-        declineReason: params.declineReason,
-        outcome: params.outcome,
+        declineReason: params.declineReason?.trim().slice(0, 500),
+        outcome: params.outcome?.trim().slice(0, 1000),
+        istMonthKey: params.rescheduledDate ? params.rescheduledDate.slice(0, 7) : undefined,
       }),
       updatedAt: serverTimestamp(),
     });
@@ -854,6 +886,20 @@ export async function createOrUpdateDO(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    // Sync linked DO profile isActive so open sessions lose access immediately upon deactivation
+    const profSnap = await getDocs(
+      query(collection(db, 'profiles'), where('doId', '==', id), limit(10))
+    );
+    profSnap.docs.forEach((pd) => {
+      const data = pd.data() as Profile;
+      if (data.role === 'do') {
+        batch.update(doc(db, 'profiles', pd.id), {
+          isActive: params.isActive,
+          fullName: params.name.trim().slice(0, 120),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } else {
     batch.set(doc(db, 'development_officers', id), {
       id,
@@ -929,16 +975,18 @@ export async function createOrUpdateAgent(params: {
     if (invSnap.exists()) {
       batch.update(invRef, {
         fullName: params.name.trim().slice(0, 120),
+        ...(params.actor.role === 'master_admin' ? { doId: params.doId } : {}),
         isActive: params.isActive,
         updatedAt: serverTimestamp(),
       });
     }
-    // Sync linked profile isActive so open sessions lose access immediately (TC04)
+    // Sync linked profile isActive (and DO team if Master Admin moved agent) so open sessions update immediately (TC04)
     const profSnap = await getDocs(query(collection(db, 'profiles'), where('agentId', '==', id), limit(5)));
     profSnap.docs.forEach((pd) => {
       batch.update(doc(db, 'profiles', pd.id), {
         isActive: params.isActive,
         fullName: params.name.trim().slice(0, 120),
+        ...(params.actor.role === 'master_admin' ? { doId: params.doId } : {}),
         updatedAt: serverTimestamp(),
       });
     });
@@ -996,17 +1044,79 @@ export async function reassignLeads(params: {
   const { leadsToMove, targetAgent, targetDOName, actor } = params;
   if (leadsToMove.length === 0) return;
 
-  const batch = writeBatch(db);
+  const isAdmin = actor.role === 'master_admin';
+
   for (const lead of leadsToMove) {
+    const movingAcrossDO = isAdmin && targetAgent.doId !== lead.doId;
+    const nextDoId = movingAcrossDO ? targetAgent.doId : lead.doId;
+
+    // Validate duplicate mobile lock if moving to a different DO team
+    if (movingAcrossDO) {
+      const destLockRef = doc(db, 'team_mobiles', `${nextDoId}_${lead.mobile}`);
+      const destLockSnap = await getDoc(destLockRef);
+      if (destLockSnap.exists() && (destLockSnap.data() as { leadId?: string }).leadId !== lead.id) {
+        throw new Error('DUPLICATE_MOBILE_TEAM');
+      }
+    }
+
+    const batch = writeBatch(db);
+
+    if (movingAcrossDO) {
+      batch.set(doc(db, 'team_mobiles', `${nextDoId}_${lead.mobile}`), {
+        doId: nextDoId,
+        mobile: lead.mobile,
+        leadId: lead.id,
+        createdAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'team_mobiles', `${lead.doId}_${lead.mobile}`));
+    }
+
     batch.update(doc(db, 'leads', lead.id), {
       assignedAgentId: targetAgent.id,
       assignedAgentName: targetAgent.name,
-      ...(actor.role === 'master_admin'
-        ? { doId: targetAgent.doId, doName: targetDOName }
-        : {}),
+      ...(movingAcrossDO ? { doId: nextDoId, doName: targetDOName } : {}),
       updatedAt: serverTimestamp(),
     });
-    // Preserve history & notes intact; log reassignment in audit_logs
+
+    // Keep immutable stage history & notes readable by the new lead owner (only routing IDs change; author/content/timestamps untouched)
+    const [histSnap, notesSnap] = await Promise.all([
+      getDocs(query(collection(db, 'lead_stage_history'), where('leadId', '==', lead.id), where('doId', '==', lead.doId), limit(150))),
+      getDocs(query(collection(db, 'lead_notes'), where('leadId', '==', lead.id), where('doId', '==', lead.doId), limit(150))),
+    ]);
+
+    histSnap.docs.forEach((hd) => {
+      batch.update(doc(db, 'lead_stage_history', hd.id), {
+        assignedAgentId: targetAgent.id,
+        ...(movingAcrossDO ? { doId: nextDoId } : {}),
+      });
+    });
+
+    notesSnap.docs.forEach((nd) => {
+      batch.update(doc(db, 'lead_notes', nd.id), {
+        assignedAgentId: targetAgent.id,
+        ...(movingAcrossDO ? { doId: nextDoId } : {}),
+      });
+    });
+
+    // Append permanent reassignment timeline record
+    const histId = slugId('lsh');
+    batch.set(doc(db, 'lead_stage_history', histId), {
+      id: histId,
+      leadId: lead.id,
+      doId: nextDoId,
+      assignedAgentId: targetAgent.id,
+      fromStageId: lead.stageId,
+      fromStageName: lead.stageName,
+      toStageId: lead.stageId,
+      toStageName: lead.stageName,
+      changedByUid: actor.uid,
+      changedByName: actor.fullName.slice(0, 120),
+      note: `Lead reassigned from ${lead.assignedAgentName || lead.assignedAgentId} to ${targetAgent.name}.`.slice(0, 500),
+      istMonthKey: getISTMonthKey(new Date()),
+      createdAt: serverTimestamp(),
+    });
+
+    // Log reassignment in immutable audit_logs
     const logId = slugId('aud');
     batch.set(doc(db, 'audit_logs', logId), {
       id: logId,
@@ -1016,16 +1126,16 @@ export async function reassignLeads(params: {
       action: 'lead_reassigned',
       entityType: 'leads',
       entityId: lead.id,
-      doId: targetAgent.doId,
+      doId: nextDoId,
       summary: `Reassigned "${lead.customerName}" from ${lead.assignedAgentName || lead.assignedAgentId} to ${targetAgent.name}`,
       createdAt: serverTimestamp(),
     });
-  }
 
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, 'leads');
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `leads/${lead.id}`);
+    }
   }
 }
 

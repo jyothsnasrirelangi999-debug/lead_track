@@ -48,8 +48,8 @@ export const ReportsPage: React.FC = () => {
   }, [agents, targets, monthKey, leads, visits, meetings]);
 
   const doPerf = useMemo(
-    () => computeDOPerformance({ dos, agents, leads }),
-    [dos, agents, leads]
+    () => computeDOPerformance({ dos, agents, leads, monthKey }),
+    [dos, agents, leads, monthKey]
   );
 
   const logs = useMemo(() => sortByNewest(auditLogs), [auditLogs]);

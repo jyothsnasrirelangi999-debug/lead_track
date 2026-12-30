@@ -113,7 +113,7 @@ export const LeadDetailPage: React.FC = () => {
     setLoading(true);
     setAccessDenied(false);
     try {
-      const res = await fetchLeadDetails(leadId);
+      const res = await fetchLeadDetails(leadId, effectiveScope);
       if (!res.lead) {
         setLead(null);
       } else {

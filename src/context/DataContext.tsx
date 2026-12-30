@@ -188,11 +188,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [profile, isOnline, raw.stages, loadPending, notify, refresh]);
 
   // Automatic synchronization when connectivity returns (TC25)
+  const hasPendingDrafts = pendingDrafts.some((d) => d.syncStatus === 'pending');
   useEffect(() => {
-    if (isOnline && profile && raw.stages.length > 0 && pendingDrafts.some((d) => d.syncStatus === 'pending')) {
+    if (isOnline && profile && raw.stages.length > 0 && hasPendingDrafts) {
       syncNow();
     }
-  }, [isOnline, profile, raw.stages.length, pendingDrafts.length, syncNow]);
+  }, [isOnline, profile, raw.stages.length, hasPendingDrafts, syncNow]);
 
   // Apply role-based / preview scoping cleanly on derived views
   const scoped = useMemo(() => {

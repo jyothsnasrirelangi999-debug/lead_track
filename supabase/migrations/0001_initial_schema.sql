@@ -262,3 +262,46 @@ create trigger trg_visit_touch_lead after insert on public.agent_visits
 drop trigger if exists trg_fu_touch_lead on public.follow_ups;
 create trigger trg_fu_touch_lead after insert or update on public.follow_ups
   for each row execute function public.touch_lead_activity();
+
+-- Enforce that lead assigned_agent_id always belongs to lead do_id
+create or replace function public.enforce_lead_agent_do_match()
+returns trigger language plpgsql as $$
+declare
+  v_agent_do uuid;
+  v_stage_cat text;
+begin
+  select do_id into v_agent_do from public.agents where id = new.assigned_agent_id;
+  if v_agent_do is null or v_agent_do <> new.do_id then
+    raise exception 'Assigned agent does not belong to the specified Development Officer team.';
+  end if;
+  select category into v_stage_cat from public.lead_stages where id = new.stage_id;
+  if v_stage_cat is distinct from 'won' and new.actual_annual_premium <> 0 then
+    raise exception 'Actual annual premium must be 0 unless lead stage category is won.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_lead_agent_do on public.leads;
+create trigger trg_enforce_lead_agent_do
+  before insert or update on public.leads
+  for each row execute function public.enforce_lead_agent_do_match();
+
+-- Enforce that monthly_targets agent_id belongs to do_id
+create or replace function public.enforce_target_agent_do_match()
+returns trigger language plpgsql as $$
+declare
+  v_agent_do uuid;
+begin
+  select do_id into v_agent_do from public.agents where id = new.agent_id;
+  if v_agent_do is null or v_agent_do <> new.do_id then
+    raise exception 'Target agent does not belong to the specified Development Officer team.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_target_agent_do on public.monthly_targets;
+create trigger trg_enforce_target_agent_do
+  before insert or update on public.monthly_targets
+  for each row execute function public.enforce_target_agent_do_match();

@@ -226,13 +226,33 @@ export function computeDOPerformance(params: {
   dos: DevelopmentOfficer[];
   agents: Agent[];
   leads: Lead[];
+  monthKey?: string;
   now?: Date;
 }) {
-  const { dos, agents, leads, now = new Date() } = params;
+  const { dos, agents, leads, monthKey, now = new Date() } = params;
   return dos.map((d) => {
     const teamAgents = agents.filter((a) => a.doId === d.id);
-    const teamLeads = leads.filter((l) => l.doId === d.id);
+    const allTeamLeads = leads.filter((l) => l.doId === d.id);
+    const teamLeads = monthKey
+      ? allTeamLeads.filter(
+          (l) =>
+            l.istMonthKey === monthKey ||
+            (l.stageCategory === 'won' && (l.issuedMonthKey || l.istMonthKey) === monthKey)
+        )
+      : allTeamLeads;
     const kpis = computeAggregateKPIs(teamLeads, now);
+    const issuedInMonth = monthKey
+      ? allTeamLeads.filter(
+          (l) => l.stageCategory === 'won' && (l.issuedMonthKey || l.istMonthKey) === monthKey
+        )
+      : allTeamLeads.filter((l) => l.stageCategory === 'won');
+    const actualPremium = issuedInMonth.reduce(
+      (sum, l) => sum + (Number.isFinite(l.actualPremium) ? l.actualPremium : 0),
+      0
+    );
+    const leadsAddedInMonth = monthKey
+      ? allTeamLeads.filter((l) => l.istMonthKey === monthKey).length
+      : allTeamLeads.length;
     return {
       doId: d.id,
       name: d.name,
@@ -242,6 +262,10 @@ export function computeDOPerformance(params: {
       totalAgents: teamAgents.length,
       activeAgents: teamAgents.filter((a) => a.isActive).length,
       ...kpis,
+      totalLeads: leadsAddedInMonth,
+      policiesIssued: issuedInMonth.length,
+      actualPremium,
+      conversionRate: safePercent(issuedInMonth.length, leadsAddedInMonth),
     };
   });
 }

@@ -30,6 +30,10 @@ service cloud.firestore {
       return m is string && m.size() == 10 && m.matches('^[0-9]{10}$');
     }
 
+    function isValidIndianMobile(m) {
+      return m is string && m.size() == 10 && m.matches('^[6-9][0-9]{9}$');
+    }
+
     function isValidMonthKey(k) {
       return k is string && k.size() == 7 && k.matches('^[0-9]{4}-[0-9]{2}$');
     }
@@ -106,6 +110,22 @@ service cloud.firestore {
 
     function canAccessLeadData(doId, agentId) {
       return isMasterAdmin() || isDOOf(doId) || isAgentOf(doId, agentId);
+    }
+
+    function agentBelongsToDO(agentId, doId) {
+      return exists(/databases/$(database)/documents/agents/$(agentId)) &&
+        get(/databases/$(database)/documents/agents/$(agentId)).data.doId == doId;
+    }
+
+    function leadMatchesOwner(leadId, doId, agentId) {
+      return exists(/databases/$(database)/documents/leads/$(leadId)) &&
+        get(/databases/$(database)/documents/leads/$(leadId)).data.doId == doId &&
+        get(/databases/$(database)/documents/leads/$(leadId)).data.assignedAgentId == agentId;
+    }
+
+    function leadMatchesTeam(leadId, doId) {
+      return exists(/databases/$(database)/documents/leads/$(leadId)) &&
+        get(/databases/$(database)/documents/leads/$(leadId)).data.doId == doId;
     }
 
     // -------------------------------------------------------------------------
@@ -187,7 +207,7 @@ service cloud.firestore {
         ]) &&
         isValidId(d.id) &&
         d.customerName is string && d.customerName.size() >= 2 && d.customerName.size() <= 120 &&
-        isValidMobile(d.mobile) &&
+        isValidIndianMobile(d.mobile) &&
         d.area is string && d.area.size() >= 2 && d.area.size() <= 100 &&
         isOptStr(d, 'occupation', 100) &&
         isValidId(d.sourceId) &&
@@ -503,11 +523,13 @@ service cloud.firestore {
         incoming().id == agentId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/development_officers/$(incoming().doId)) &&
         (isMasterAdmin() || isDOOf(incoming().doId));
       allow update: if isVerifiedAuth() && isValidId(agentId) && isValidAgent(incoming()) &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/development_officers/$(incoming().doId)) &&
         (
           (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'email', 'doId', 'doName', 'mobile', 'area', 'isActive', 'updatedAt'])) ||
           (isDOOf(existing().doId) && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'email', 'mobile', 'area', 'isActive', 'updatedAt']))
@@ -541,6 +563,8 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         incoming().lastActivityAt <= request.time &&
+        (incoming().stageCategory == 'won' || (incoming().actualPremium == 0 && (!('issuedMonthKey' in incoming()) || incoming().issuedMonthKey == ''))) &&
+        agentBelongsToDO(incoming().assignedAgentId, incoming().doId) &&
         !exists(/databases/$(database)/documents/team_mobiles/$(incoming().doId + '_' + incoming().mobile)) &&
         existsAfter(/databases/$(database)/documents/team_mobiles/$(incoming().doId + '_' + incoming().mobile)) &&
         (
@@ -554,6 +578,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().lastActivityAt <= request.time &&
+        (incoming().stageCategory == 'won' || (incoming().actualPremium == 0 && (!('issuedMonthKey' in incoming()) || incoming().issuedMonthKey == ''))) &&
+        agentBelongsToDO(incoming().assignedAgentId, incoming().doId) &&
         (
           // Master Admin: full update including cross-team reassignment
           (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -584,7 +610,7 @@ service cloud.firestore {
         );
     }
 
-    // Lead Stage History (append-only)
+    // Lead Stage History (append-only content/author/timestamp; routing fields may sync on reassignment)
     match /lead_stage_history/{historyId} {
       allow get: if isVerifiedAuth() && isValidId(historyId) && canAccessLeadData(existing().doId, existing().assignedAgentId);
       allow list: if isVerifiedAuth() && (
@@ -596,10 +622,19 @@ service cloud.firestore {
         incoming().id == historyId &&
         incoming().changedByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        canAccessLeadData(incoming().doId, incoming().assignedAgentId);
+        canAccessLeadData(incoming().doId, incoming().assignedAgentId) &&
+        existsAfter(/databases/$(database)/documents/leads/$(incoming().leadId)) &&
+        getAfter(/databases/$(database)/documents/leads/$(incoming().leadId)).data.doId == incoming().doId &&
+        getAfter(/databases/$(database)/documents/leads/$(incoming().leadId)).data.assignedAgentId == incoming().assignedAgentId;
+      allow update: if isVerifiedAuth() && isValidId(historyId) && isValidStageHistory(incoming()) &&
+        agentBelongsToDO(incoming().assignedAgentId, incoming().doId) &&
+        (
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['doId', 'assignedAgentId'])) ||
+          (isDOOf(existing().doId) && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['assignedAgentId']))
+        );
     }
 
-    // Lead Notes (strictly scoped; never leaked across agents/DOs)
+    // Lead Notes (immutable content/author/timestamp; routing fields may sync on reassignment)
     match /lead_notes/{noteId} {
       allow get: if isVerifiedAuth() && isValidId(noteId) && canAccessLeadData(existing().doId, existing().assignedAgentId);
       allow list: if isVerifiedAuth() && (
@@ -611,10 +646,17 @@ service cloud.firestore {
         incoming().id == noteId &&
         incoming().authorUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        canAccessLeadData(incoming().doId, incoming().assignedAgentId);
+        canAccessLeadData(incoming().doId, incoming().assignedAgentId) &&
+        leadMatchesOwner(incoming().leadId, incoming().doId, incoming().assignedAgentId);
+      allow update: if isVerifiedAuth() && isValidId(noteId) && isValidLeadNote(incoming()) &&
+        agentBelongsToDO(incoming().assignedAgentId, incoming().doId) &&
+        (
+          (isMasterAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['doId', 'assignedAgentId'])) ||
+          (isDOOf(existing().doId) && incoming().doId == existing().doId && incoming().diff(existing()).affectedKeys().hasOnly(['assignedAgentId']))
+        );
     }
 
-    // Agent Visits
+    // Agent Visits (tied permanently to visiting agent and lead team)
     match /agent_visits/{visitId} {
       allow get: if isVerifiedAuth() && isValidId(visitId) && canAccessLeadData(existing().doId, existing().agentId);
       allow list: if isVerifiedAuth() && (
@@ -626,7 +668,9 @@ service cloud.firestore {
         incoming().id == visitId &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        canAccessLeadData(incoming().doId, incoming().agentId);
+        canAccessLeadData(incoming().doId, incoming().agentId) &&
+        leadMatchesTeam(incoming().leadId, incoming().doId) &&
+        agentBelongsToDO(incoming().agentId, incoming().doId);
     }
 
     // Follow-Ups
@@ -642,12 +686,15 @@ service cloud.firestore {
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        canAccessLeadData(incoming().doId, incoming().agentId);
+        canAccessLeadData(incoming().doId, incoming().agentId) &&
+        leadMatchesTeam(incoming().leadId, incoming().doId) &&
+        agentBelongsToDO(incoming().agentId, incoming().doId);
       allow update: if isVerifiedAuth() && isValidId(followUpId) && isValidFollowUp(incoming()) &&
         incoming().id == existing().id &&
         incoming().leadId == existing().leadId &&
         incoming().doId == existing().doId &&
         incoming().agentId == existing().agentId &&
+        incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         canAccessLeadData(existing().doId, existing().agentId) &&
@@ -671,6 +718,11 @@ service cloud.firestore {
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        agentBelongsToDO(incoming().agentId, incoming().doId) &&
+        (
+          (incoming().recipientRole == 'do' && incoming().recipientId == incoming().doId) ||
+          (incoming().recipientRole == 'master_admin' && incoming().recipientId == 'master_admin')
+        ) &&
         (
           isMasterAdmin() ||
           (incoming().status == 'pending' && isAgentOf(incoming().doId, incoming().agentId))
@@ -680,8 +732,13 @@ service cloud.firestore {
         incoming().agentId == existing().agentId &&
         incoming().doId == existing().doId &&
         incoming().recipientRole == existing().recipientRole &&
+        incoming().recipientId == existing().recipientId &&
+        incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        (incoming().status != 'declined' || (incoming().declineReason is string && incoming().declineReason.size() >= 2)) &&
+        (incoming().status != 'completed' || (incoming().outcome is string && incoming().outcome.size() >= 2)) &&
+        (incoming().status != 'rescheduled' || (incoming().rescheduledDate is string && incoming().rescheduledDate.size() >= 10 && incoming().rescheduledTime is string && incoming().rescheduledTime.size() >= 4)) &&
         (
           // Terminal lock: declined and completed meetings cannot be mutated except by Master Admin
           isMasterAdmin() ||
@@ -689,7 +746,7 @@ service cloud.firestore {
             existing().status in ['pending', 'accepted', 'rescheduled'] &&
             existing().recipientRole == 'do' &&
             isDOOf(existing().doId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rescheduledDate', 'rescheduledTime', 'declineReason', 'outcome', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rescheduledDate', 'rescheduledTime', 'declineReason', 'outcome', 'istMonthKey', 'updatedAt'])
           )
         );
     }
@@ -711,12 +768,14 @@ service cloud.firestore {
         incoming().setByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        agentBelongsToDO(incoming().agentId, incoming().doId) &&
         isTeamManagerOf(incoming().doId);
       allow update: if isVerifiedAuth() && isValidId(targetId) && isValidTarget(incoming()) &&
         incoming().id == existing().id &&
         incoming().agentId == existing().agentId &&
         incoming().doId == existing().doId &&
         incoming().monthKey == existing().monthKey &&
+        incoming().setByUid == request.auth.uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         isTeamManagerOf(existing().doId) &&

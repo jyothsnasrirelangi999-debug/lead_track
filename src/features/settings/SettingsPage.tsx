@@ -261,15 +261,20 @@ export const SettingsPage: React.FC = () => {
                 </div>
                 <button
                   onClick={async () => {
-                    await saveProduct({
-                      existing: p,
-                      name: p.name,
-                      category: p.category || '',
-                      description: p.description || '',
-                      sortOrder: p.sortOrder,
-                      isActive: !p.isActive,
-                    });
-                    refresh();
+                    try {
+                      await saveProduct({
+                        existing: p,
+                        name: p.name,
+                        category: p.category || '',
+                        description: p.description || '',
+                        sortOrder: p.sortOrder,
+                        isActive: !p.isActive,
+                      });
+                      notify(`Product "${p.name}" ${p.isActive ? 'deactivated' : 'activated'}.`, 'success');
+                      await refresh();
+                    } catch (err) {
+                      notify(parseFriendlyError(err), 'error');
+                    }
                   }}
                   className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
                 >
@@ -300,13 +305,18 @@ export const SettingsPage: React.FC = () => {
                 </div>
                 <button
                   onClick={async () => {
-                    await saveLeadSource({
-                      existing: s,
-                      name: s.name,
-                      sortOrder: s.sortOrder,
-                      isActive: !s.isActive,
-                    });
-                    refresh();
+                    try {
+                      await saveLeadSource({
+                        existing: s,
+                        name: s.name,
+                        sortOrder: s.sortOrder,
+                        isActive: !s.isActive,
+                      });
+                      notify(`Lead source "${s.name}" ${s.isActive ? 'deactivated' : 'activated'}.`, 'success');
+                      await refresh();
+                    } catch (err) {
+                      notify(parseFriendlyError(err), 'error');
+                    }
                   }}
                   className="text-xs font-medium text-blue-400 hover:text-blue-300"
                 >

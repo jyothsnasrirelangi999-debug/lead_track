@@ -24,9 +24,8 @@ async function docExists(collectionName: string, docId: string): Promise<boolean
  */
 export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
   const monthKey = getISTMonthKey(new Date());
-  const prevDate = new Date();
-  prevDate.setMonth(prevDate.getMonth() - 1);
-  const prevMonthKey = getISTMonthKey(prevDate);
+  const [curYear, curMonth] = monthKey.split('-').map(Number);
+  const prevMonthKey = getISTMonthKey(new Date(Date.UTC(curYear, curMonth - 2, 15, 6, 30, 0)));
 
   // Batch 1: Catalogs (stages, products, sources), DOs, Agents, Role Invites
   const catalogBatch = writeBatch(db);
@@ -161,7 +160,7 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     }
   }
 
-  // Batches 2..4: Fictional Leads in chunks of 5 (<= 10 exists/existsAfter calls per batch)
+  // Batches 2..8: Fictional Leads in chunks of 2 (stays safely under Firestore's 20-lookup rule limit)
   const sampleLeads = [
     // Agent A1 (6 leads: 1 issued -> 25% of target 4!)
     { id: 'lead_demo_01', name: 'Ananya Reddy', mobile: '9000030001', area: 'Madhapur', occ: 'Software Architect', src: sources[0], prd: products[0], exp: 85000, act: 82000, stg: stages[6], ag: agents[0], notes: 'Policy issued for 20-year savings plan.', next: '', daysAgo: 2, mKey: monthKey, issued: true },
@@ -184,7 +183,7 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     { id: 'lead_demo_14', name: 'Lakshmi Narayanan', mobile: '9000030014', area: 'Banashankari', occ: 'Professor', src: sources[1], prd: products[4], exp: 65000, act: 0, stg: stages[3], ag: agents[2], notes: 'Follow up pending for over two weeks.', next: daysFromToday(-8), daysAgo: 21, mKey: prevMonthKey, issued: false },
   ];
 
-  const CHUNK_SIZE = 5;
+  const CHUNK_SIZE = 2;
   for (let i = 0; i < sampleLeads.length; i += CHUNK_SIZE) {
     const chunk = sampleLeads.slice(i, i + CHUNK_SIZE);
     const leadBatch = writeBatch(db);
@@ -258,24 +257,30 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     }
   }
 
-  // Final Batch: Targets, Visits, Follow-Ups, Meetings, Notes, Audit Log, Seed Marker
-  const activityBatch = writeBatch(db);
-  let activityWrites = 0;
-
+  // Separate small batches so each commit stays well under Firestore's 20-lookup rule limit
   const targets = [
     { id: `agent_a1_${monthKey}`, agentId: 'agent_a1', agentName: 'Priya Nair', doId: 'do_a', monthKey, leadsTarget: 12, meetingsTarget: 8, policiesTarget: 4, premiumTarget: 250000 },
     { id: `agent_a2_${monthKey}`, agentId: 'agent_a2', agentName: 'Vikram Deshmukh', doId: 'do_a', monthKey, leadsTarget: 10, meetingsTarget: 6, policiesTarget: 3, premiumTarget: 180000 },
     { id: `agent_b1_${monthKey}`, agentId: 'agent_b1', agentName: 'Suresh Menon', doId: 'do_b', monthKey, leadsTarget: 10, meetingsTarget: 6, policiesTarget: 4, premiumTarget: 350000 },
   ];
+  const targetsBatch = writeBatch(db);
+  let targetWrites = 0;
   for (const t of targets) {
     if (!(await docExists('monthly_targets', t.id))) {
-      activityBatch.set(doc(db, 'monthly_targets', t.id), {
+      targetsBatch.set(doc(db, 'monthly_targets', t.id), {
         ...t,
         setByUid: actor.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      activityWrites++;
+      targetWrites++;
+    }
+  }
+  if (targetWrites > 0) {
+    try {
+      await targetsBatch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'seed_targets');
     }
   }
 
@@ -285,15 +290,24 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     { id: 'vis_demo_03', leadId: 'lead_demo_07', leadName: 'Sneha Chatterjee', doId: 'do_a', agentId: 'agent_a2', agentName: 'Vikram Deshmukh', visitDate: daysFromToday(-4), location: 'Gachibowli', summary: 'Finalized term cover options.', outcome: 'Application approved' },
     { id: 'vis_demo_04', leadId: 'lead_demo_11', leadName: 'Arvind Subramanian', doId: 'do_b', agentId: 'agent_b1', agentName: 'Suresh Menon', visitDate: daysFromToday(-3), location: 'Jayanagar', summary: 'Reviewed retirement corpus projection.', outcome: 'Policy issued' },
   ];
+  const visitsBatch = writeBatch(db);
+  let visitWrites = 0;
   for (const v of visits) {
     if (!(await docExists('agent_visits', v.id))) {
-      activityBatch.set(doc(db, 'agent_visits', v.id), {
+      visitsBatch.set(doc(db, 'agent_visits', v.id), {
         ...v,
         istMonthKey: monthKey,
         createdByUid: actor.uid,
         createdAt: serverTimestamp(),
       });
-      activityWrites++;
+      visitWrites++;
+    }
+  }
+  if (visitWrites > 0) {
+    try {
+      await visitsBatch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'seed_visits');
     }
   }
 
@@ -304,9 +318,11 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     { id: 'fu_demo_04', leadId: 'lead_demo_08', leadName: 'Manoj Tiwari', doId: 'do_a', agentId: 'agent_a2', agentName: 'Vikram Deshmukh', scheduledDate: daysFromToday(4), scheduledTime: '16:00', purpose: 'Compare pension payout tables', status: 'pending' },
     { id: 'fu_demo_05', leadId: 'lead_demo_13', leadName: 'Siddharth Hegde', doId: 'do_b', agentId: 'agent_b1', agentName: 'Suresh Menon', scheduledDate: daysFromToday(2), scheduledTime: '12:00', purpose: 'Collect signed proposal annexure', status: 'pending' },
   ];
+  const followUpsBatch = writeBatch(db);
+  let followUpWrites = 0;
   for (const f of followUps) {
     if (!(await docExists('follow_ups', f.id))) {
-      activityBatch.set(doc(db, 'follow_ups', f.id), {
+      followUpsBatch.set(doc(db, 'follow_ups', f.id), {
         ...f,
         outcome: '',
         istMonthKey: monthKey,
@@ -314,7 +330,14 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      activityWrites++;
+      followUpWrites++;
+    }
+  }
+  if (followUpWrites > 0) {
+    try {
+      await followUpsBatch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'seed_followups');
     }
   }
 
@@ -324,9 +347,11 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
     { id: 'mtg_demo_03', agentId: 'agent_a2', agentName: 'Vikram Deshmukh', doId: 'do_a', recipientRole: 'master_admin', recipientId: 'master_admin', leadId: 'lead_demo_08', leadName: 'Manoj Tiwari', meetingDate: daysFromToday(2), meetingTime: '14:00', purpose: 'High-value annuity case structuring guidance', status: 'pending', outcome: '' },
     { id: 'mtg_demo_04', agentId: 'agent_b1', agentName: 'Suresh Menon', doId: 'do_b', recipientRole: 'do', recipientId: 'do_b', leadId: 'lead_demo_13', leadName: 'Siddharth Hegde', meetingDate: daysFromToday(3), meetingTime: '10:00', purpose: 'Final proposal sign-off discussion', status: 'accepted', outcome: '' },
   ];
+  const metaBatch = writeBatch(db);
+  let metaWrites = 0;
   for (const m of meetings) {
     if (!(await docExists('meeting_requests', m.id))) {
-      activityBatch.set(doc(db, 'meeting_requests', m.id), {
+      metaBatch.set(doc(db, 'meeting_requests', m.id), {
         ...m,
         rescheduledDate: '',
         rescheduledTime: '',
@@ -336,12 +361,12 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      activityWrites++;
+      metaWrites++;
     }
   }
 
   if (!(await docExists('lead_notes', 'note_demo_01'))) {
-    activityBatch.set(doc(db, 'lead_notes', 'note_demo_01'), {
+    metaBatch.set(doc(db, 'lead_notes', 'note_demo_01'), {
       id: 'note_demo_01',
       leadId: 'lead_demo_02',
       doId: 'do_a',
@@ -351,11 +376,11 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
       content: 'Customer prefers morning calls after 10:30 AM IST. Confirm nominee details before next meeting.',
       createdAt: serverTimestamp(),
     });
-    activityWrites++;
+    metaWrites++;
   }
 
   if (!(await docExists('audit_logs', 'aud_seed_init'))) {
-    activityBatch.set(doc(db, 'audit_logs', 'aud_seed_init'), {
+    metaBatch.set(doc(db, 'audit_logs', 'aud_seed_init'), {
       id: 'aud_seed_init',
       actorUid: actor.uid,
       actorName: actor.fullName,
@@ -367,23 +392,23 @@ export async function seedLeadTrackSampleData(actor: Profile): Promise<void> {
       summary: 'Initialized LeadTrack sample organization data (2 DOs, 3 agents, 14 fictional leads).',
       createdAt: serverTimestamp(),
     });
-    activityWrites++;
+    metaWrites++;
   }
 
-  activityBatch.set(doc(db, 'app_meta', 'seed_state'), {
+  metaBatch.set(doc(db, 'app_meta', 'seed_state'), {
     id: 'seed_state',
     seeded: true,
     seededBy: actor.uid,
     schemaVersion: 1,
     updatedAt: serverTimestamp(),
   });
-  activityWrites++;
+  metaWrites++;
 
-  if (activityWrites > 0) {
+  if (metaWrites > 0) {
     try {
-      await activityBatch.commit();
+      await metaBatch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'seed_activity');
+      handleFirestoreError(err, OperationType.WRITE, 'seed_meta');
     }
   }
 }
