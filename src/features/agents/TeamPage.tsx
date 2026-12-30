@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, Plus } from 'lucide-react';
+import { ArrowRightLeft, Plus, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useData } from '../../context/DataContext.tsx';
-import { parseFriendlyError } from '../../lib/firebase.ts';
+import { BOOTSTRAPPED_ADMIN_EMAIL, parseFriendlyError } from '../../lib/firebase.ts';
 import {
   createOrUpdateAgent,
   createOrUpdateDO,
+  createOrUpdateMasterAdmin,
+  fetchMasterAdminInvites,
   reassignLeads,
+  type MasterAdminInvite,
 } from '../../services/leadTrackService.ts';
 import type { Agent, DevelopmentOfficer } from '../../types/index.ts';
 import { isValidTenDigitMobile } from '../../utils/ist.ts';
@@ -28,6 +31,98 @@ export const TeamPage: React.FC = () => {
   const { dos, agents, leads, notify, refresh } = useData();
   const navigate = useNavigate();
   const isAdmin = effectiveScope.role === 'master_admin';
+  const canManageAdmins = profile?.role === 'master_admin' && !effectiveScope.isPreviewing;
+
+  // Master Admin Invites
+  const [adminInvites, setAdminInvites] = useState<MasterAdminInvite[]>([]);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [editingAdmin, setEditingAdmin] = useState<MasterAdminInvite | null>(null);
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminActive, setAdminActive] = useState(true);
+
+  const loadAdmins = useCallback(async () => {
+    if (!canManageAdmins) return;
+    try {
+      const list = await fetchMasterAdminInvites();
+      const ownerLower = BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+      const hasOwner = list.some((item) => item.email.toLowerCase() === ownerLower);
+      setAdminInvites(
+        hasOwner
+          ? list
+          : [
+              {
+                email: BOOTSTRAPPED_ADMIN_EMAIL,
+                fullName:
+                  profile?.email.toLowerCase() === ownerLower ? profile.fullName : 'Primary Owner',
+                isActive: true,
+                isOwner: true,
+              },
+              ...list,
+            ]
+      );
+    } catch (err) {
+      notify(parseFriendlyError(err), 'error');
+    }
+  }, [canManageAdmins, notify, profile?.email, profile?.fullName]);
+
+  useEffect(() => {
+    void loadAdmins();
+  }, [loadAdmins]);
+
+  const openAdminModal = (existing?: MasterAdminInvite) => {
+    setEditingAdmin(existing || null);
+    setAdminName(existing?.fullName || '');
+    setAdminEmail(existing?.email || '');
+    setAdminActive(existing ? existing.isActive : true);
+    setAdminModalOpen(true);
+  };
+
+  const handleSaveAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    try {
+      await createOrUpdateMasterAdmin({
+        email: adminEmail,
+        fullName: adminName,
+        isActive: adminActive,
+        isEdit: Boolean(editingAdmin),
+        actor: profile,
+      });
+      notify(
+        editingAdmin
+          ? adminActive
+            ? 'Master Admin updated.'
+            : 'Master Admin deactivated. Open sessions blocked.'
+          : 'Master Admin invited. They can now sign in with Google.',
+        'success'
+      );
+      setAdminModalOpen(false);
+      await loadAdmins();
+    } catch (err) {
+      notify(parseFriendlyError(err), 'error');
+    }
+  };
+
+  const toggleAdminActive = async (item: MasterAdminInvite) => {
+    if (!profile) return;
+    try {
+      await createOrUpdateMasterAdmin({
+        email: item.email,
+        fullName: item.fullName,
+        isActive: !item.isActive,
+        isEdit: true,
+        actor: profile,
+      });
+      notify(
+        item.isActive ? `${item.fullName} deactivated.` : `${item.fullName} reactivated.`,
+        'success'
+      );
+      await loadAdmins();
+    } catch (err) {
+      notify(parseFriendlyError(err), 'error');
+    }
+  };
 
   // DO Modal
   const [doModalOpen, setDoModalOpen] = useState(false);
@@ -203,6 +298,11 @@ export const TeamPage: React.FC = () => {
         subtitle="Manage Development Officers, agents, account status, and lead transfers."
         action={
           <>
+            {canManageAdmins && (
+              <button onClick={() => openAdminModal()} className={btnSecondaryCls}>
+                <ShieldCheck className="w-4 h-4" /> Add Admin
+              </button>
+            )}
             {isAdmin && (
               <button onClick={() => openDOModal()} className={btnSecondaryCls}>
                 <Plus className="w-4 h-4" /> Add DO
@@ -214,6 +314,76 @@ export const TeamPage: React.FC = () => {
           </>
         }
       />
+
+      {/* Master Admins Section */}
+      {canManageAdmins && (
+        <section className="surface-card rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-800/80">
+            <h2 className="text-base font-semibold text-slate-50">
+              Master Admins ({adminInvites.length})
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Invited Master Admins receive full organization access once they sign in with their exact Google email.
+            </p>
+          </div>
+          <div className="overflow-x-auto table-scroll">
+            <table className="w-full text-sm">
+              <thead className="bg-[#0b1120] text-xs font-medium text-slate-400 border-b border-slate-800/80">
+                <tr>
+                  <th className="text-left px-5 py-3">Name</th>
+                  <th className="text-left px-4 py-3">Google Email</th>
+                  <th className="text-left px-4 py-3">Access</th>
+                  <th className="text-left px-4 py-3">Status</th>
+                  <th className="text-right px-5 py-3">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {adminInvites.map((adm) => {
+                  const isSelf = adm.email.toLowerCase() === profile?.email.toLowerCase();
+                  const locked = Boolean(adm.isOwner) || isSelf;
+                  return (
+                    <tr key={adm.email} className="hover:bg-slate-800/35 transition-colors">
+                      <td className="px-5 py-3 font-medium text-slate-100">{adm.fullName}</td>
+                      <td className="px-4 py-3 text-xs text-slate-300">{adm.email}</td>
+                      <td className="px-4 py-3 text-xs text-slate-400">
+                        {adm.isOwner ? 'Primary Owner' : 'Master Admin'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusText
+                          label={adm.isActive ? 'Active' : 'Deactivated'}
+                          tone={adm.isActive ? 'green' : 'red'}
+                        />
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {locked ? (
+                          <span className="text-xs text-slate-500">
+                            {isSelf ? 'You' : 'Protected'}
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center gap-3">
+                            <button
+                              onClick={() => openAdminModal(adm)}
+                              className="text-xs font-medium text-blue-400 hover:text-blue-300"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => toggleAdminActive(adm)}
+                              className={`text-xs font-medium ${adm.isActive ? 'text-rose-400 hover:text-rose-300' : 'text-emerald-400 hover:text-emerald-300'}`}
+                            >
+                              {adm.isActive ? 'Deactivate' : 'Reactivate'}
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* DO Section */}
       {isAdmin && (
@@ -451,6 +621,59 @@ export const TeamPage: React.FC = () => {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setTransferSource(null)} className={btnSecondaryCls}>Cancel</button>
             <button type="submit" className={btnDangerCls}>Transfer All Leads</button>
+          </div>
+        </form>
+      </Modal>
+      {/* Master Admin Modal */}
+      <Modal
+        open={adminModalOpen}
+        onClose={() => setAdminModalOpen(false)}
+        title={editingAdmin ? 'Edit Master Admin' : 'Add Master Admin'}
+        subtitle="Grants full organization-wide access when they sign in with Google."
+        width="sm"
+      >
+        <form onSubmit={handleSaveAdmin} className="space-y-3">
+          <div>
+            <label className={labelCls}>Full Name *</label>
+            <input
+              type="text"
+              required
+              value={adminName}
+              onChange={(e) => setAdminName(e.target.value)}
+              placeholder="e.g. Suresh Admin"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Google Email (Invite) *</label>
+            <input
+              type="email"
+              required
+              disabled={Boolean(editingAdmin)}
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
+              placeholder="admin@gmail.com"
+              className={inputCls}
+            />
+          </div>
+          {editingAdmin && (
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-300 pt-1">
+              <input
+                type="checkbox"
+                checked={adminActive}
+                onChange={(e) => setAdminActive(e.target.checked)}
+                className="rounded border-slate-600 bg-[#0b1120]"
+              />
+              Active Account
+            </label>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAdminModalOpen(false)} className={btnSecondaryCls}>
+              Cancel
+            </button>
+            <button type="submit" className={btnPrimaryCls}>
+              Save Admin
+            </button>
           </div>
         </form>
       </Modal>

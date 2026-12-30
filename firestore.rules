@@ -449,12 +449,12 @@ service cloud.firestore {
           (isBootstrappedAdmin() && incoming().uid == request.auth.uid && incoming().role == 'master_admin' && incoming().isActive == true) ||
           (
             request.auth.uid == uid &&
-            exists(/databases/$(database)/documents/role_invites/$(request.auth.token.email)) &&
-            incoming().email == request.auth.token.email &&
-            incoming().role == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.role &&
-            incoming().isActive == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.isActive &&
-            (!('doId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data) || incoming().doId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.doId) &&
-            (!('agentId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data) || incoming().agentId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email)).data.agentId)
+            exists(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())) &&
+            incoming().email == request.auth.token.email.lower() &&
+            incoming().role == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data.role &&
+            incoming().isActive == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data.isActive &&
+            (!('doId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data) || incoming().doId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data.doId) &&
+            (!('agentId' in get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data) || incoming().agentId == get(/databases/$(database)/documents/role_invites/$(request.auth.token.email.lower())).data.agentId)
           ) ||
           isMasterAdmin()
         );
@@ -472,7 +472,7 @@ service cloud.firestore {
     // Role invites keyed by lowercase email
     match /role_invites/{emailKey} {
       allow get: if isVerifiedAuth() && isValidEmailKey(emailKey) && (
-        request.auth.token.email == emailKey ||
+        request.auth.token.email.lower() == emailKey ||
         isMasterAdmin() ||
         (isActiveDO() && existing().doId == myProfile().doId)
       );

@@ -128,36 +128,41 @@ export async function ensureUserProfile(user: {
   }
 
   // Check if user has a pre-authorized role invite
+  let inviteSnap;
   try {
-    const inviteSnap = await getDoc(doc(db, 'role_invites', email));
-    if (!inviteSnap.exists()) {
-      return null; // No public self-registration allowed
-    }
-    const invite = inviteSnap.data() as {
-      email: string;
-      fullName: string;
-      role: UserRole;
-      doId?: string;
-      agentId?: string;
-      isActive: boolean;
-    };
-    const profile: Record<string, unknown> = cleanOptional({
-      uid: user.uid,
-      email,
-      fullName: (invite.fullName || user.displayName || 'Team Member').slice(0, 120),
-      role: invite.role,
-      doId: invite.doId,
-      agentId: invite.agentId,
-      isActive: invite.isActive,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    inviteSnap = await getDoc(doc(db, 'role_invites', email));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `role_invites/${email}`);
+  }
+  if (!inviteSnap.exists()) {
+    return null; // No public self-registration allowed
+  }
+
+  const invite = inviteSnap.data() as {
+    email: string;
+    fullName: string;
+    role: UserRole;
+    doId?: string;
+    agentId?: string;
+    isActive: boolean;
+  };
+  const profile: Record<string, unknown> = cleanOptional({
+    uid: user.uid,
+    email,
+    fullName: (invite.fullName || user.displayName || 'Team Member').slice(0, 120),
+    role: invite.role,
+    doId: invite.doId,
+    agentId: invite.agentId,
+    isActive: invite.isActive,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  try {
     await setDoc(profileRef, profile);
     const created = await getDoc(profileRef);
     return created.data() as Profile;
   } catch (err) {
-    console.warn('No invite or access denied for user:', err);
-    return null;
+    handleFirestoreError(err, OperationType.CREATE, `profiles/${user.uid}`);
   }
 }
 
@@ -1032,6 +1037,125 @@ export async function createOrUpdateAgent(params: {
     entityId: id,
     doId: params.doId,
     summary: `${params.existing ? (params.isActive ? 'Updated' : 'Deactivated') : 'Created'} Agent ${params.name} (${params.code})`,
+  });
+}
+
+export interface MasterAdminInvite {
+  email: string;
+  fullName: string;
+  isActive: boolean;
+  isOwner?: boolean;
+}
+
+export async function fetchMasterAdminInvites(): Promise<MasterAdminInvite[]> {
+  try {
+    const q = query(collection(db, 'role_invites'), where('role', '==', 'master_admin'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as { email: string; fullName: string; isActive: boolean };
+      return {
+        email: data.email,
+        fullName: data.fullName,
+        isActive: data.isActive,
+        isOwner: data.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase(),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'role_invites');
+  }
+}
+
+export async function createOrUpdateMasterAdmin(params: {
+  email: string;
+  fullName: string;
+  isActive: boolean;
+  isEdit: boolean;
+  actor: Profile;
+}): Promise<void> {
+  if (params.actor.role !== 'master_admin') {
+    throw new Error('Only Master Admin can manage administrator accounts.');
+  }
+  const emailLower = params.email.trim().toLowerCase();
+  const cleanName = params.fullName.trim().slice(0, 120);
+  if (!emailLower || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLower)) {
+    throw new Error('Enter a valid Google email address.');
+  }
+  if (cleanName.length < 2) {
+    throw new Error('Full name must be at least 2 characters.');
+  }
+  if (!params.isActive && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('The primary owner account cannot be deactivated.');
+  }
+  if (!params.isActive && emailLower === params.actor.email.toLowerCase()) {
+    throw new Error('You cannot deactivate your own active administrator account.');
+  }
+
+  const invRef = doc(db, 'role_invites', emailLower);
+  const invSnap = await getDoc(invRef);
+  const batch = writeBatch(db);
+
+  if (invSnap.exists()) {
+    const existingData = invSnap.data() as { role?: UserRole };
+    if (!params.isEdit && existingData.role && existingData.role !== 'master_admin') {
+      throw new Error('This email is already assigned to a DO or Agent account.');
+    }
+    batch.update(invRef, {
+      fullName: cleanName,
+      role: 'master_admin',
+      doId: '',
+      agentId: '',
+      isActive: params.isActive,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(invRef, {
+      email: emailLower,
+      fullName: cleanName,
+      role: 'master_admin',
+      doId: '',
+      agentId: '',
+      isActive: params.isActive,
+      createdByUid: params.actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // Sync any existing live profile so deactivation/reactivation takes effect immediately
+  const profSnap = await getDocs(
+    query(collection(db, 'profiles'), where('email', '==', emailLower), limit(5))
+  );
+  profSnap.docs.forEach((pd) => {
+    batch.update(doc(db, 'profiles', pd.id), {
+      fullName: cleanName,
+      role: 'master_admin',
+      doId: '',
+      agentId: '',
+      isActive: params.isActive,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `role_invites/${emailLower}`);
+  }
+
+  const safeEntityId = `admin_${emailLower.replace(/[^a-z0-9]/g, '_').slice(0, 64)}`;
+  await writeAuditLog({
+    actorUid: params.actor.uid,
+    actorName: params.actor.fullName,
+    actorRole: params.actor.role,
+    action: params.isEdit
+      ? params.isActive
+        ? 'admin_updated'
+        : 'admin_deactivated'
+      : 'admin_created',
+    entityType: 'role_invites',
+    entityId: safeEntityId,
+    doId: '',
+    summary: `${params.isEdit ? (params.isActive ? 'Updated' : 'Deactivated') : 'Invited'} Master Admin ${cleanName} (${emailLower})`,
   });
 }
 

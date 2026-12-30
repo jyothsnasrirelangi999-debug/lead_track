@@ -123,8 +123,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const ensured = await ensureUserProfile(user);
         if (!ensured) {
+          const emailLabel = user.email ? ` for ${user.email}` : '';
+          const msg = `Access restricted${emailLabel}. Ask Master Admin to add this exact email under Team → Add DO or Add Agent, then sign in again.`;
+          redirectErrorRef.current = msg;
           setProfile(null);
-          setAuthError('Access restricted. Your account has not been provisioned by an administrator.');
+          setAuthError(msg);
+          await signOut(auth);
           setAuthReady(true);
           return;
         }
@@ -159,8 +163,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       } catch (err) {
         console.error('Profile verification failed:', err);
+        const msg =
+          user.emailVerified === false
+            ? 'Your Google account email is not verified. Verify your email and try again.'
+            : 'Unable to verify account permissions. Ask Master Admin to check your Team invite and try again.';
+        redirectErrorRef.current = msg;
         setProfile(null);
-        setAuthError('Unable to verify account permissions. Please try again.');
+        setAuthError(msg);
+        await signOut(auth).catch(() => {});
         setAuthReady(true);
       }
     });
